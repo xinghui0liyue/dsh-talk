@@ -1,12 +1,13 @@
 # dsh-talk
 
-给 DeepSeek Harness（DSH）用的会话间联络插件：一个会话直接往另一个会话投用户消息，外加启动自投递、守护进程、后台任务完成通知。
+给 DeepSeek Harness（DSH）用的会话间联络插件：一个会话直接往另一个会话投用户消息，外加启动自投递、后台任务完成通知，并附带 DSH 重启脚本。
 
 ## 功能
 
 - **会话间直投**：工具 `session_talk` / `session_list`。`session_talk` 可传 `to`（按 `fishes.json` 里的类名解析会话）、`session`（会话 id 或标题关键字）、`message`、`queue`、`steer`（目标在跑回合时作为下一步输入插话）、`wait` / `waitMs`（等对方回合结束带回回复）。
 - **resume 自投递**：启动后延迟 `resumeDelayMs` 毫秒读 `resumeFile` 纸条，投给 `target` 会话，投成功后删文件。
-- **守护进程**：可选 spawn 两个外部守护（卡顿守护脚本、NapCat 守护脚本），路径由 config / 环境变量给，没配就不启动。
+- **重启脚本**：`tools\restart-dsh.ps1`，延迟/优雅退出/强制重启 DSH NEXT 桌面版，重启后校验 Host ready 与 safeMode。见下文「重启 DSH 用法」。
+- **守护进程（可选，本机环境相关，不属于 dsh-talk 核心功能）**：本机用到的两个外部守护（卡顿守护脚本、NapCat 守护脚本）是重启后需要额外启动的伴生进程，和 dsh-talk 插件本身功能关系不大。插件只在配置了路径时于 DSH 启动时 spawn（带 `--parent`）、退出时 kill。其它用户若重启时也有别的进程需要额外启动/停止，可以修改重启脚本，或参照 `lib\index.js` 里拉起守护的代码自行修改。
 - **任务完成通知**（原 dsh-task-notify，已并入本插件）：外部脚本 `tools/notify-run.mjs` 启动脱离进程的长任务，结束后写通知；插件每 `pollMs`（默认 1500ms，范围 500–10000）扫一次 pending/：目标会话空闲用 `agent.followup` 开新回合，正在跑回合用 `agent.steer` 插话，不等整轮结束。任务失败/超时/中断同样通知。同时通过 `GET /task-notify/state?session=<sid>` 给界面提供运行中任务列表。
 
 ## 文件
@@ -16,7 +17,24 @@
 - `lib\client.js` — 浏览器界面：输入框下方的运行中任务列表（槽位 `conversation.composer.dock`，每 2 秒刷新）。
 - `tools\notify-run.mjs` — 后台任务启动 CLI。
 - `tools\notify-runner.mjs` — 任务 runner（脱离进程执行命令并写 pending 通知）。
+- `tools\restart-dsh.ps1` — DSH NEXT 重启脚本（通用版，不带本机特有路径与魔改）。
 - `cordis.patch.yml` / `package.json` — bundle 声明与客户端声明。
+
+## 重启 DSH 用法
+
+重启脚本针对 DSH NEXT 桌面版主进程。默认优雅退出：`CloseMainWindow` 后等 `-WaitSeconds`（默认 20）秒还不退就报错停下、不杀进程（DSH 关窗口只隐藏到托盘时必然如此）；只有加 `-Force` 才强杀（可能有恢复面板 / 进安全模式的风险）。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File <本目录>\tools\restart-dsh.ps1 -Exe "<DSH NEXT.exe 路径>" -DshLog "<dsh-home>\logs\desktop-next.log" -Delay 60
+# 需要强杀（先确认本回合已收尾，约 75 秒后断）：
+powershell -NoProfile -ExecutionPolicy Bypass -File <本目录>\tools\restart-dsh.ps1 -Exe "<DSH NEXT.exe 路径>" -DshLog "<dsh-home>\logs\desktop-next.log" -Force -Delay 75
+```
+
+- `-Exe` 不传时读环境变量 `DSH_NEXT_EXE`；`-DshLog` 不传时读 `%DSH_HOME%\logs\desktop-next.log`（`DSH_HOME` 未设或文件不存在时跳过启动校验）。
+- `-Delay` 秒后才动手（可挂后台定时启动，如 CIM 计划任务），脚本自己等 `Delay` 也可以。
+- 重开后校验新 run 的 `Host ready` 与 `safeMode`（非安全模式）；日志写到脚本同目录 `restart-dsh.log`，可用 `-LogFile` 指定。
+- 配合本插件的 resume 自投递使用：把 `resumeFile` / `target` / `resumeDelayMs`（默认 12000，本机改为 60000）配好，重启后插件延迟投递纸条并唤醒会话。
+- 若你重启时有其它伴生进程也要跟着起停，可改本脚本或参照 `lib\index.js` 里拉起守护的代码（`spawn(..., ['--parent', pid])`，退出时 kill）。
 
 ## 任务完成通知用法
 

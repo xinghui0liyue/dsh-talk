@@ -1,7 +1,7 @@
 {
   "name": "dsh-talk",
   "version": "0.2.0",
-  "description": "会话间直投（session_talk/session_list）、resume 自投递、卡顿/NapCat 守护、后台任务完成通知（原 dsh-task-notify，含运行中任务列表界面）。",
+  "description": "会话间直投（session_talk/session_list）、resume 自投递、卡顿/NapCat 守护、后台任务完成通知（原 dsh-task-notify，含运行中任务列表界面）、重启脚本（tools/restart-dsh.ps1）。",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
