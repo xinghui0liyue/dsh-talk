@@ -1,0 +1,7 @@
+# dsh-talk：往另一个会话投递一条用户消息
+#
+# 走的是 DSH 自己的回合通道（agent.followup），不是模拟 UI 输入：
+# 目标会话会像收到一条真用户消息一样开一轮，人格、历史、工具都在。
+- insert:
+    - id: dsh-talk
+      name: dsh-talk
