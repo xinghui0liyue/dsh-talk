@@ -5,7 +5,7 @@
  * 相当于有人在那头按下回车开一轮。工具定义由 tools 模块汇总注册。
  */
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { idOf, titleOf, findAgent, resolveByRole } from '../common/agent.mjs'
+import { idOf, titleOf, findAgent, resolveByRole, activateAgent } from '../common/agent.mjs'
 
 const DEFAULT_WAIT_MS = 120000
 
@@ -35,7 +35,7 @@ export function createTalkTools(ctx, config = {}, defineTool) {
     description:
       '往另一个 DSH 会话里投递一条用户消息，让那个会话开一轮（走 agent.followup，相当于有人在那头按下回车）。' +
       '默认等它这一轮跑完并把回复带回来（wait=false 可只投递不等待）。不需要切换窗口。' +
-      'session 传会话 id 或标题关键字。',
+      'session 传会话 id 或标题关键字；目标会话休眠（没加载进内存）时，给完整会话 id（或 to 类名）会自动激活再投递。',
     parameters: {
       to: {
         type: 'string',
@@ -44,7 +44,7 @@ export function createTalkTools(ctx, config = {}, defineTool) {
       },
       session: {
         type: 'string',
-        description: '目标会话：session id（如 session-xxxx）或标题关键字（如「核心鱼」）。不传 to 时必填。',
+        description: '目标会话：session id（如 session-xxxx，休眠的会话会自动激活）或标题关键字（如「核心鱼」，只能匹配已加载的会话）。不传 to 时必填。',
       },
       message: {
         type: 'string',
@@ -86,14 +86,25 @@ export function createTalkTools(ctx, config = {}, defineTool) {
       }
       if (want === '') throw new Error('要投给谁？给 to（类名：core / tech / search / subject / test）或 session（会话 id / 标题关键字）。')
 
-      const target = findAgent(ctx, want)
+      let target = findAgent(ctx, want)
+      let didActivate = false
+      let activateReason = ''
+      if (!target) {
+        const act = await activateAgent(ctx, want)
+        if (act.agent) {
+          target = findAgent(ctx, act.id || idOf(act.agent)) || act.agent
+          didActivate = true
+        } else {
+          activateReason = act.reason || ''
+        }
+      }
       if (!target) {
         const list = (ctx.agents && typeof ctx.agents.list === 'function' ? ctx.agents.list() : []) || []
         const names = list.map((a) => idOf(a) + (titleOf(ctx, a) ? '（' + titleOf(ctx, a) + '）' : '')).join('、')
         const label = roleInfo ? '「' + (roleInfo.name) + '」→ ' + want : '「' + want + '」'
         const hint = roleInfo
-          ? '绑定表里写的是这个 id，但那个会话现在没活着——先去侧栏把它点开，或者改 fishes.json。'
-          : ''
+          ? '绑定表里写的是这个 id，自动激活失败（' + (activateReason || '原因未知') + '）——核对这个 id 是否存在，或者改 fishes.json。'
+          : '（自动激活失败：' + (activateReason || '原因未知') + '；标题只能匹配已加载的会话，传完整会话 id 可自动激活）'
         throw new Error('找不到会话' + label + '。现有：' + (names || '（空）') + (hint ? ' ' + hint : ''))
       }
 
@@ -161,7 +172,8 @@ export function createTalkTools(ctx, config = {}, defineTool) {
 
       const title = titleOf(ctx, target)
       const roleTag = roleInfo ? '[' + String(args.to).trim() + (roleInfo.generation ? ' · gen' + roleInfo.generation : '') + '] ' : ''
-      const head = roleTag + (useSteer ? '已插话（下一步送达）到 ' : '已投递到 ') + targetId + (title ? '（' + title + '）' : '') + '，长度 ' + text.length + ' 字'
+      const actTag = didActivate ? '（休眠会话已自动激活）' : ''
+      const head = roleTag + (useSteer ? '已插话（下一步送达）到 ' : '已投递到 ') + targetId + (title ? '（' + title + '）' : '') + actTag + '，长度 ' + text.length + ' 字'
 
       if (!wantWait || !off) return head + '（未等待回复）'
 

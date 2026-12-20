@@ -54,6 +54,45 @@ export function findAgent(ctx, want) {
   return undefined
 }
 
+/**
+ * 激活一个休眠（未加载进内存）的会话：调 host 的 sessionController.resolveAgent(id)。
+ * 返回 { agent, id } 或 { agent: undefined, reason }。resolveAgent 只认会话 id（不认标题）；
+ * 传进来的可能是 session-xxx 或裸 uuid，两种写法都试一下。
+ */
+export async function activateAgent(ctx, want) {
+  const key = String(want || '').trim()
+  if (key === '') return { agent: undefined, reason: '空会话标识' }
+  let ctrl
+  try {
+    ctrl = (ctx && typeof ctx.get === 'function' ? ctx.get('sessionController') : undefined) || (ctx && ctx.sessionController)
+  } catch {
+    ctrl = undefined
+  }
+  if (!ctrl || typeof ctrl.resolveAgent !== 'function') return { agent: undefined, reason: 'sessionController 服务不可用' }
+
+  const cands = []
+  const push = (v) => {
+    if (v && !cands.includes(v)) cands.push(v)
+  }
+  push(key)
+  if (/^session-/i.test(key)) push(key.replace(/^session-/i, ''))
+  else push('session-' + key)
+
+  let reason = ''
+  for (const id of cands) {
+    try {
+      const r = await ctrl.resolveAgent(id)
+      if (r && r.agent) return { agent: r.agent, id: idOf(r.agent) || id }
+      const e = r && r.error
+      reason = String((e && (e.code || e.message)) || e || '')
+    } catch (e) {
+      reason = String((e && (e.code || e.message)) || e || '')
+    }
+    if (reason && !/not-found/i.test(reason)) break
+  }
+  return { agent: undefined, reason: reason || 'resolveAgent 没返回 agent' }
+}
+
 /** 默认 fishes.json：<DSH_HOME>/fishes.json。 */
 export function defaultFishesFile() {
   const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')

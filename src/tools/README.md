@@ -21,13 +21,13 @@
 |---|---|---|
 | `message` | string，必填 | 投递正文（不能为空） |
 | `to` | string | 按类名投：`core` / `tech` / `search` / `subject` / `test`，从 fishes.json 解析（`<DSH_HOME>/fishes.json`，或配置 `fishesFile`）。给了 `to` 就忽略 `session` |
-| `session` | string | 目标会话 id（如 `session-xxxx`）或标题关键字。不给 `to` 时必填 |
+| `session` | string | 目标会话 id（如 `session-xxxx`，休眠的会话会自动激活）或标题关键字（只能匹配已加载的会话）。不给 `to` 时必填 |
 | `queue` | boolean，默认 false | 目标正在跑回合时允许排队（默认直接报错） |
 | `steer` | boolean，默认 false | 目标正在跑回合时用 `agent.steer` 插话：作为下一步输入提交，不排到整轮结束 |
 | `wait` | boolean，默认 true | 投递后等目标这一轮跑完并把回复带回来 |
 | `waitMs` | number，默认 120000 | 等待上限毫秒 |
 
-返回文本：`已投递到 <id>（标题），长度 N 字`（插话时为 `已插话（下一步送达）到 …`）；等回复时附 `---` 后的回复正文（超 4000 字符截断并注明原字符数）。限制：不能投给自己（`denySelf !== false`）；目标 `status=running` 且既没 `steer` 也没 `queue` 会报错；找不到会话会列出活着的会话；用 `to` 时目标没活着会提示去侧栏点开。
+返回文本：`已投递到 <id>（标题），长度 N 字`（插话时为 `已插话（下一步送达）到 …`；目标休眠被自动激活时标题后带 `（休眠会话已自动激活）`）；等回复时附 `---` 后的回复正文（超 4000 字符截断并注明原字符数）。限制：不能投给自己（`denySelf !== false`）；目标 `status=running` 且既没 `steer` 也没 `queue` 会报错；找不到会话时，若给的是会话 id（`to` 类名 / `session` 完整 id）会先自动激活再投，自动激活失败才报错并列出现有会话和失败原因（标题只能匹配已加载的会话）。
 
 ## session_list
 

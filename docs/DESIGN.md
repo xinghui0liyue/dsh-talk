@@ -103,6 +103,7 @@ pending/<id>.json   任务结束后由 runner 写；插件投递成功后删除
 - `session_talk` 走目标会话的 `agent.followup` / `agent.steer`（`createUserMessage`，`source.kind='plugin:dsh-talk'`）；`wait=true`（默认）时订阅 `session/event` 收集目标 `assistant/message` 文本到 `turn/end`，超过 4000 字符截断。
 - 目标 `status === 'running'` 时：`steer=true` 插话；`queue=true` 走 `followup`（排队）；都没给直接报错（防「进了队列界面只显示待发送草稿」误判送达）。
 - `to` 类名经 `fishes.json` 解析（`pickFish`；缺失/retired/session 空分别报错）。`denySelf !== false` 时不许投给自己。
+- 休眠会话自动激活：`findAgent` 没找到 → `activateAgent(ctx, want)` 调 `sessionController.resolveAgent(id)`（`session-xxx` 与裸 uuid 两种写法都试）→ 重新 `findAgent`（拿不到就用返回的 agent）→ 照常投递；返回头带「（休眠会话已自动激活）」。解析不到标题，标题只能匹配已加载会话。
 
 ## 5. 重启脚本（src/extend/restart-dsh.ps1）
 

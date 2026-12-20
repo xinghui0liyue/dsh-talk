@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { renderBatch } from '../src/extend/task-notify.mjs'
 import { readLogTail } from '../src/common/logtail.mjs'
-import { fmtDur, pickFish, findAgent, idOf, titleOf } from '../src/common/agent.mjs'
+import { fmtDur, pickFish, findAgent, activateAgent, idOf, titleOf } from '../src/common/agent.mjs'
 import { resolveConfig } from '../src/config/config.mjs'
 import { clampDelay, buildRestartArgs, DEFAULT_RESTART_SCRIPT, DEFAULT_RESTART_LAUNCHER, DEFAULT_RESTART_PAPER, resolvePaper, writeRestartTarget, takeRestartTarget, detectDshExe } from '../src/extend/restart.mjs'
 import { resolveRunnerNode, startLongTask } from '../src/extend/notify-run.mjs'
@@ -233,6 +233,33 @@ ok(fmtDur(-1) === '?', 'fmtDur invalid')
   ok(findAgent(ctx, 'session-aaa') === a, 'findAgent full id')
   ok(findAgent(ctx, '核心鱼') === b, 'findAgent title')
   ok(findAgent(ctx, 'zzz') === undefined, 'findAgent none')
+}
+
+// ---- activateAgent ----
+{
+  const cold = { id: 'session-ccc', session: { id: 'session-ccc' }, status: 'idle' }
+  const calls = []
+  const ctx = {
+    get: (name) => (name === 'sessionController'
+      ? {
+          resolveAgent: async (id) => {
+            calls.push(id)
+            return id === 'session-ccc' ? { agent: cold } : { error: { code: 'session/not-found' } }
+          },
+        }
+      : undefined),
+  }
+  const r1 = await activateAgent(ctx, 'session-ccc')
+  ok(r1.agent === cold && r1.id === 'session-ccc' && calls.length === 1, 'activateAgent full id', JSON.stringify(r1))
+  calls.length = 0
+  const r2 = await activateAgent(ctx, 'ccc')
+  ok(r2.agent === cold && r2.id === 'session-ccc' && calls.length === 2 && calls[1] === 'session-ccc', 'activateAgent bare id tries session- prefix', JSON.stringify(calls))
+  const r3 = await activateAgent(ctx, 'zzz')
+  ok(r3.agent === undefined && /not-found/.test(r3.reason), 'activateAgent missing -> reason', JSON.stringify(r3))
+  const r4 = await activateAgent({ get: () => undefined }, 'session-ccc')
+  ok(r4.agent === undefined && /sessionController/.test(r4.reason), 'activateAgent no service')
+  const r5 = await activateAgent(ctx, '  ')
+  ok(r5.agent === undefined, 'activateAgent empty want')
 }
 
 // ---- readLogTail ----
