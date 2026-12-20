@@ -1,76 +1,30 @@
 /**
- * dsh-talk 的任务完成通知模块（原 dsh-task-notify，2026-12-17 整合进 dsh-talk）。
+ * 扩展模块 · 长任务通知（原 dsh-task-notify，2026-12-17 整合进 dsh-talk）。
  *
- * 外部脚本 tools/notify-run.mjs 启动脱离进程的任务；任务结束（或失败/超时/中断）后
- * 把通知文件写进 <dir>/pending/。dsh-talk 在 DSH 进程内低频扫描 pending/：目标会话空闲时
- * 把积压的通知合并成一条 user 消息用 agent.followup 投进去，开下一回合；会话正在跑时
- * 用 agent.steer 插话（作为下一步输入，不排到整轮结束）。目录轮询不调模型、不花 token。
+ * 外部脚本 src/extend/notify-run.mjs 启动脱离进程的任务；任务结束（成功/失败/超时/中断）后
+ * 把通知文件写进 <dir>/pending/。本模块在 DSH 进程内低频扫描 pending/：目标会话空闲时
+ * 把积压的通知合并成一条 user 消息用 agent.followup 投进去；会话正在跑时用 agent.steer 插话。
+ * 目录轮询不调模型、不花 token。
+ *
+ * 另导出 readRunningTasks / makeStateHandler（GET /task-notify/state）给界面 client.js 用。
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { idOf, titleOf, findAgent, fmtDur } from '../common/agent.mjs'
+import { readLogTail } from '../common/logtail.mjs'
+import { resolveConfig } from '../config/config.mjs'
 
 /** 浏览器半侧读运行中任务列表的同源路由。 */
 export const ROUTE = '/task-notify/state'
 
-const POLL_DEFAULT_MS = 1500
 const DEAD_GRACE_MS = 5000
 export const TASK_LOG_PREFIX = '[dsh-talk] [task-notify]'
 const STATUS_LABEL = { ok: '成功', failed: '失败', timeout: '超时', interrupted: '中断' }
 
 export function defaultDir() {
-  if (process.env.DSH_TASK_NOTIFY_DIR) return process.env.DSH_TASK_NOTIFY_DIR
-  const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
-  return path.join(home, 'task-notify')
-}
-
-function idOf(agent) {
-  const s = agent && agent.session
-  return String((s && s.id) || (agent && agent.id) || '')
-}
-
-function titleOf(ctx, agent) {
-  const s = agent && agent.session
-  try {
-    const t = ctx.sessionTitle && typeof ctx.sessionTitle.get === 'function'
-      ? ctx.sessionTitle.get(s)
-      : undefined
-    if (typeof t === 'string' && t !== '') return t
-  } catch {
-    /* 标题服务可能没装，忽略 */
-  }
-  const header = s && s.header
-  const h = header && (header.title || header.name)
-  return typeof h === 'string' ? h : ''
-}
-
-function findAgent(ctx, want) {
-  const key = String(want || '').trim()
-  if (key === '') return undefined
-
-  // 1) 直接按 id 取（DSH 对 `xxx` 与 `session-xxx` 两种写法都认）
-  try {
-    const direct = ctx.agents.get(key)
-    if (direct) return direct
-  } catch {
-    /* 取不到就往下走 */
-  }
-
-  // 2) 遍历匹配：id 全等 / id 包含 / 标题包含
-  const list = (ctx.agents && typeof ctx.agents.list === 'function' ? ctx.agents.list() : []) || []
-  const norm = (v) => String(v || '').replace(/^session-/, '')
-  for (const a of list) {
-    if (norm(idOf(a)) === norm(key)) return a
-  }
-  for (const a of list) {
-    const id = norm(idOf(a))
-    const title = titleOf(ctx, a)
-    if (id.includes(norm(key))) return a
-    if (title && title.includes(key)) return a
-  }
-  return undefined
+  return resolveConfig().taskNotify.dir
 }
 
 function pidAlive(pid) {
@@ -84,31 +38,50 @@ function pidAlive(pid) {
   }
 }
 
-function fmtDur(ms) {
-  if (!Number.isFinite(ms) || ms < 0) return '?'
-  const s = Math.round(ms / 1000)
-  if (s < 60) return s + ' 秒'
-  const m = Math.floor(s / 60)
-  const r = s % 60
-  if (m < 60) return r ? m + ' 分 ' + r + ' 秒' : m + ' 分'
-  const h = Math.floor(m / 60)
-  const rm = m % 60
-  return rm ? h + ' 小时 ' + rm + ' 分' : h + ' 小时'
+function clip(text, max) {
+  const s = String(text || '')
+  return s.length > max ? s.slice(0, max) + '…' : s
 }
 
+function commandText(command) {
+  if (!command) return ''
+  return Array.isArray(command) ? command.join(' ') : String(command)
+}
+
+/**
+ * 把一批通知渲染成一条文本。
+ * 全部成功：[任务完成] …（直接继续下一步即可）
+ * 有未成功：[任务结束] … 其中 M 个未成功；未成功项附 命令 / 原因 / 日志尾 / 日志 / 备注（启动时）。
+ */
 export function renderBatch(items) {
+  const list = Array.isArray(items) ? items : []
+  const okOf = (n) => String((n && n.status) || 'ok') === 'ok'
+  const bad = list.filter((n) => !okOf(n)).length
   const lines = []
-  lines.push('[任务完成] ' + items.length + ' 个后台任务已结束（dsh-talk 自动投递，直接继续下一步即可）：')
-  items.forEach((n, i) => {
+  if (bad === 0) {
+    lines.push('[任务完成] ' + list.length + ' 个后台任务已结束（dsh-talk 自动投递，直接继续下一步即可）：')
+  } else {
+    lines.push('[任务结束] ' + list.length + ' 个后台任务已结束，其中 ' + bad + ' 个未成功（dsh-talk 自动投递，看下面的原因和日志尾）：')
+  }
+  list.forEach((n, i) => {
+    const ok = okOf(n)
     const st = STATUS_LABEL[n.status] || String(n.status || '未知')
     let head = i + 1 + '. ' + (n.label || n.id || '未命名任务') + '（id=' + n.id + '）' + st
     if (n.exitCode !== undefined && n.exitCode !== null) head += '，退出码 ' + n.exitCode
     if (n.signal) head += '，信号 ' + n.signal
     if (n.durationMs !== undefined && n.durationMs !== null) head += '，耗时 ' + fmtDur(n.durationMs)
     lines.push(head)
-    if (n.reason) lines.push('   原因：' + n.reason)
+    if (!ok) {
+      const cmd = commandText(n.command)
+      if (cmd) lines.push('   命令：' + clip(cmd, 300))
+      if (n.reason) lines.push('   原因：' + n.reason)
+      if (n.logTail) {
+        lines.push('   日志尾：')
+        for (const ln of String(n.logTail).split('\n')) lines.push('      ' + ln)
+      }
+    }
     if (n.log) lines.push('   日志：' + n.log)
-    if (n.note) lines.push('   备注：' + n.note)
+    if (n.note) lines.push((ok ? '   备注：' : '   备注（启动时）：') + n.note)
   })
   return lines.join('\n')
 }
@@ -128,11 +101,12 @@ async function writeJsonAtomic(file, obj) {
 }
 
 export function createNotifier(ctx, config = {}) {
-  const root = path.resolve(config.dir || defaultDir())
+  const rc = resolveConfig(config)
+  const root = path.resolve(rc.taskNotify.dir)
   const pendingDir = path.join(root, 'pending')
   const runningDir = path.join(root, 'running')
   const logsDir = path.join(root, 'logs')
-  const pollMs = Math.min(10000, Math.max(500, Number(config.pollMs) || POLL_DEFAULT_MS))
+  const pollMs = rc.taskNotify.pollMs
   let busy = false
   let timer = null
   let stopped = false
@@ -178,6 +152,8 @@ export function createNotifier(ctx, config = {}) {
         endedAt: new Date().toISOString(),
         durationMs: started ? Date.now() - started : null,
         log: r.log,
+        command: r.command || null,
+        logTail: readLogTail(r.log) || null,
         reason: 'runner 进程已不存在（可能被强杀、崩溃，或随 DSH 重启一起结束），任务未见正常收尾。',
       }
       try {
@@ -226,8 +202,8 @@ export function createNotifier(ctx, config = {}) {
         logOnce('noagent:' + key, '找不到会话 ' + key + '，通知留着重试')
         continue
       }
-      const busy = String((agent && agent.status) || '') === 'running'
-      if (busy && typeof agent.steer !== 'function') continue
+      const isRunning = String((agent && agent.status) || '') === 'running'
+      if (isRunning && typeof agent.steer !== 'function') continue
       arr.sort((a, b) => String(a.n.endedAt || '').localeCompare(String(b.n.endedAt || '')) || String(a.n.id).localeCompare(String(b.n.id)))
       const text = renderBatch(arr.map((x) => x.n))
       const message = Object.freeze({
@@ -237,10 +213,10 @@ export function createNotifier(ctx, config = {}) {
         source: { kind: 'plugin:dsh-talk' },
       })
       try {
-        if (busy) await agent.steer(message)
+        if (isRunning) await agent.steer(message)
         else await agent.followup(message)
       } catch (e) {
-        logOnce('follow:' + key + ':' + arr[0].n.id, (busy ? '插话失败 ' : '投递失败 ') + key + ': ' + (e && e.message))
+        logOnce('follow:' + key + ':' + arr[0].n.id, (isRunning ? '插话失败 ' : '投递失败 ') + key + ': ' + (e && e.message))
         continue
       }
       try {
@@ -258,7 +234,7 @@ export function createNotifier(ctx, config = {}) {
         }
       }
       delivered += arr.length
-      ctx.logger?.info?.(TASK_LOG_PREFIX + (busy ? ' 插话 ' : ' 投递 ') + arr.length + ' 条通知 → ' + idOf(agent))
+      ctx.logger?.info?.(TASK_LOG_PREFIX + (isRunning ? ' 插话 ' : ' 投递 ') + arr.length + ' 条通知 → ' + idOf(agent))
     }
     return delivered
   }

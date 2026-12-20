@@ -1,0 +1,19 @@
+{
+  "_comment": "复制为 src/extend/restart-dsh.config.json（或用 -Config / restartConfigFile 指定路径）。命令行参数优先于本文件。默认值：exe 必填；dshLog 默认 %DSH_HOME%/logs/desktop-next.log；delay 默认 0（restart_dsh 调用时会传 -Delay）；waitSeconds 默认 20；force 默认 false（restart_dsh 调用时会传 -Force 覆盖）；logFile 默认脚本同目录 restart-dsh.log；postStart 默认无（只给单独跑脚本用；dsh-talk 插件管的脚本统一配插件的 startScripts，不要重复）。",
+  "exe": "C:\\Program Files\\DSH NEXT\\DSH NEXT.exe",
+  "dshLog": "C:\\Users\\me\\.dsh\\logs\\desktop-next.log",
+  "delay": 60,
+  "waitSeconds": 20,
+  "force": false,
+  "logFile": "",
+  "postStart": [
+    {
+      "name": "example-daemon",
+      "command": "C:\\path\\to\\node.exe",
+      "args": [
+        "C:\\path\\to\\daemon.mjs",
+        "--serve"
+      ]
+    }
+  ]
+}

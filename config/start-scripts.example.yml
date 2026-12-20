@@ -1,0 +1,29 @@
+# startScripts 配置示例
+#
+# 作用：随 DSH 启动（含重启后）按顺序拉起的伴生脚本列表，插件卸载时终止；不配就不启动任何伴生脚本。
+# 写法：放在 DSH profile 的 cordis.patch.yml 的 dsh-talk 段 config 的顶层 startScripts。
+# 字段与占位符规则见 src/config/README.md「启动关联脚本（startScripts）」。
+
+- id: dsh-talk
+  config:
+    startScripts:
+      # 例 1：node 脚本。内建占位符 {parent} = 当前 DSH host 进程 pid（每次启动/重启自动填新的）
+      - name: my-node-script
+        command: 'C:\path\to\node.exe'
+        args: ['C:\path\to\my-script.mjs', '--parent', '{parent}']
+
+      # 例 2：PowerShell 脚本（用隐藏窗口，避免弹窗）
+      - name: my-ps-script
+        command: 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+        args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', 'C:\path\to\my-supervisor.ps1']
+
+      # 例 3：占位符 + defaults
+      #   {port} / {tag} 取值顺序：restart_dsh 的 params（这次重启传了就优先，例如 params: 'port=9000,tag=prod'）
+      #                          → 本项 defaults → 没有
+      #   整项恰好是 {键} 且没值 → 省略这个参数；嵌在字符串里没值 → 换成空串
+      - name: my-service
+        command: 'D:\tools\my-service.exe'
+        args: ['--port', '{port}', '--tag=svc-{tag}']
+        defaults:
+          port: '8080'
+          tag: 'dev'

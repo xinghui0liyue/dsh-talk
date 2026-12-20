@@ -1,0 +1,30 @@
+{
+  "_comment": "fishes.json 示例（配置 fishesFile 指向它，默认 <DSH_HOME>/fishes.json）。session_talk 的 to=角色名 只读 fishes.<角色>.session 与 status（status=retired 时该角色不再接活、报错）；session 填会话 id；name 等其它字段随意。",
+  "fishes": {
+    "subject": {
+      "name": "主管一切全能鱼01",
+      "session": "session-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+      "status": "active"
+    },
+    "tech": {
+      "name": "功能开发技术鱼01",
+      "session": "session-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+      "status": "active"
+    },
+    "core": {
+      "name": "掌控一切核心鱼01",
+      "session": "session-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+      "status": "active"
+    },
+    "search": {
+      "name": "省吃俭用检索鱼01",
+      "session": "session-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+      "status": "active"
+    },
+    "test": {
+      "name": "环境维护测试鱼01",
+      "session": "session-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+      "status": "active"
+    }
+  }
+}

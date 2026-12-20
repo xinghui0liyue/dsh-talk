@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * notify-runner：由 notify-run.mjs 以脱离进程启动，执行实际命令，结束后写通知文件。
+ * 扩展模块 · 长任务通知的 runner：由 notify-run.mjs 以脱离进程启动，执行实际命令，结束后写通知文件。
  * 不直接使用；参数是一个 jobs/<id>.json 路径。
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
+import { readLogTail } from '../common/logtail.mjs'
 
 const jobFile = process.argv[2]
 let job
@@ -72,6 +73,7 @@ function finish(status, exitCode, signal, errMsg) {
     command: job.command,
     cwd: job.cwd,
     reason: errMsg || null,
+    logTail: null,
   }
   if (logFd !== null) {
     try {
@@ -81,6 +83,14 @@ function finish(status, exitCode, signal, errMsg) {
       /* 忽略 */
     }
     logFd = null
+  }
+  // 未成功时把日志尾部带进通知：失败通知里直接能看到报错行，不必再开日志
+  if (status !== 'ok') {
+    try {
+      n.logTail = readLogTail(job.logPath) || null
+    } catch {
+      /* 读不到就不带 */
+    }
   }
   try {
     writeJsonAtomic(pendingFile, n)

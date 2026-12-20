@@ -7,20 +7,30 @@
        WaitSeconds it aborts and tells you to restart from the app
        (unless -Force is given)
     3. -Force: Stop-Process -Force (unclean; a recovery panel may appear)
-    4. relaunches the exe and verifies the new run: Host ready and
-       safeMode (from the desktop next log)
+    4. relaunches the exe, starts companion processes (postStart), and
+       verifies the new run: Host ready and safeMode (from the next log)
 
-  Other companion processes that must be started together with DSH are
-  not handled here by default. Extend this script, or copy the daemon
-  spawn pattern from lib\index.js (spawn with --parent, kill on exit).
+  Configuration layer (CLI parameter > JSON config > default):
+    -Config <path>          JSON config file; default lookup order:
+                            -Config, then restart-dsh.config.json next to this script.
+                            Fields: exe, dshLog, delay, waitSeconds, force,
+                            logFile, postStart (array of {name, command, args}
+                            or plain command strings; started hidden after
+                            DSH relaunches - for companion daemons that are
+                            not spawned by the dsh-talk plugin).
+    -Exe                    defaults to config.exe.
+    -DshLog                 defaults to config.dshLog, then %DSH_HOME%\logs\desktop-next.log.
+    -Delay / -WaitSeconds   default to config.delay / config.waitSeconds, then 0 / 20.
+    -Force                  default to config.force, then off.
+    -LogFile                defaults to config.logFile, then restart-dsh.log next to this script.
 
-  Usage:
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools\restart-dsh.ps1 -Exe "<path to DSH NEXT.exe>" -DshLog "<path to desktop-next.log>" -Delay 60
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools\restart-dsh.ps1 -Exe "<path to DSH NEXT.exe>" -Force -Delay 60
+  Example:
+    powershell -NoProfile -ExecutionPolicy Bypass -File src\extend\restart-dsh.ps1 -Config config\restart-dsh.json -Delay 60
+    powershell -NoProfile -ExecutionPolicy Bypass -File src\extend\restart-dsh.ps1 -Exe "<path to DSH NEXT.exe>" -DshLog "<path to desktop-next.log>" -Force -Delay 60
 
-  -Exe defaults to the DSH_NEXT_EXE environment variable.
-  -DshLog defaults to %DSH_HOME%\logs\desktop-next.log when DSH_HOME is set;
-  if it cannot be found, the post-restart verification is skipped.
+  Companion daemons that the dsh-talk plugin starts itself (stall-watch,
+  napcat-supervisor) must NOT be repeated in postStart; put them in the
+  plugin config (startScripts) instead.
 #>
 param(
   [switch]$Force,
@@ -28,14 +38,38 @@ param(
   [int]$WaitSeconds = 20,
   [string]$Exe = '',
   [string]$DshLog = '',
-  [string]$LogFile = ''
+  [string]$LogFile = '',
+  [string]$Config = ''
 )
 
 $ErrorActionPreference = 'Continue'
 
-if (-not $Exe) { $Exe = $env:DSH_NEXT_EXE }
+# ---- config layer ----
+$cfgPath = $Config
+if (-not $cfgPath) {
+  $defaultCfg = Join-Path $PSScriptRoot 'restart-dsh.config.json'
+  if (Test-Path $defaultCfg) { $cfgPath = $defaultCfg }
+}
+$cfg = $null
+if ($cfgPath -and (Test-Path $cfgPath)) {
+  try {
+    $cfg = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    Write-Host "config: $cfgPath"
+  } catch {
+    Write-Host "WARN: cannot parse config $cfgPath : $($_.Exception.Message)"
+  }
+}
+if ($cfg) {
+  if (-not $Exe -and $cfg.exe) { $Exe = [string]$cfg.exe }
+  if (-not $DshLog -and $cfg.dshLog) { $DshLog = [string]$cfg.dshLog }
+  if (-not $PSBoundParameters.ContainsKey('Delay') -and $null -ne $cfg.delay) { $Delay = [int]$cfg.delay }
+  if (-not $PSBoundParameters.ContainsKey('WaitSeconds') -and $null -ne $cfg.waitSeconds) { $WaitSeconds = [int]$cfg.waitSeconds }
+  if (-not $PSBoundParameters.ContainsKey('Force') -and $cfg.force -eq $true) { $Force = $true }
+  if (-not $LogFile -and $cfg.logFile) { $LogFile = [string]$cfg.logFile }
+}
+
 if (-not $Exe) {
-  Write-Host 'ERROR: -Exe not given and DSH_NEXT_EXE is not set.'
+  Write-Host 'ERROR: -Exe not given and config.exe is not set.'
   Write-Host 'Example: -Exe "C:\Program Files\DSH NEXT\DSH NEXT.exe"'
   exit 1
 }
@@ -49,6 +83,31 @@ function Log([string]$m) {
   $line = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m"
   try { [System.IO.File]::AppendAllText($LogFile, $line + [Environment]::NewLine, $utf8) } catch { }
   Write-Host $line
+}
+
+function Start-Companions($items) {
+  if (-not $items) { return }
+  foreach ($item in @($items)) {
+    $cmd = ''
+    $argList = @()
+    if ($item -is [string]) {
+      $cmd = $item
+    } elseif ($item.command) {
+      $cmd = [string]$item.command
+      if ($item.args) { $argList = @($item.args | ForEach-Object { [string]$_ }) }
+    }
+    if (-not $cmd) { continue }
+    try {
+      if ($argList.Count -gt 0) {
+        Start-Process -FilePath $cmd -ArgumentList $argList -WindowStyle Hidden | Out-Null
+      } else {
+        Start-Process -FilePath $cmd -WindowStyle Hidden | Out-Null
+      }
+      Log "postStart: started $cmd"
+    } catch {
+      Log "WARN: postStart failed $cmd : $($_.Exception.Message)"
+    }
+  }
 }
 
 # Match only the desktop main process: "...<procName>.exe" (normal)
@@ -78,6 +137,7 @@ $main = Get-DshMain
 if (-not $main) {
   Log 'no DSH main process found: starting it'
   Start-Process $Exe
+  Start-Companions $cfg.postStart
   Log "started: $Exe"
   exit 0
 }
@@ -116,6 +176,7 @@ if (-not $Force) {
 Start-Sleep -Seconds 2
 Start-Process $Exe -RedirectStandardOutput (Join-Path $PSScriptRoot 'launcher-out.log') -RedirectStandardError (Join-Path $PSScriptRoot 'launcher-err.log')
 Log "relaunched: $Exe"
+Start-Companions $cfg.postStart
 
 if (-not $DshLog -or -not (Test-Path $DshLog)) {
   Log 'verify skipped: desktop log not found (pass -DshLog or set DSH_HOME)'

@@ -1,64 +1,61 @@
 # dsh-talk
 
-给 DeepSeek Harness（DSH）用的会话间联络插件：一个会话直接往另一个会话投用户消息，外加启动自投递、后台任务完成通知，并附带 DSH 重启脚本。
+给 DeepSeek Harness（DSH）用的会话协作插件：会话间直投、启动自投递、伴生守护进程、后台长任务完成通知、重启脚本。按模块拆目录，每个模块一份 README。
 
-## 功能
+## 模块地图
 
-- **会话间直投**：工具 `session_talk` / `session_list`。`session_talk` 可传 `to`（按 `fishes.json` 里的类名解析会话）、`session`（会话 id 或标题关键字）、`message`、`queue`、`steer`（目标在跑回合时作为下一步输入插话）、`wait` / `waitMs`（等对方回合结束带回回复）。
-- **resume 自投递**：启动后延迟 `resumeDelayMs` 毫秒读 `resumeFile` 纸条，投给 `target` 会话，投成功后删文件。
-- **重启脚本**：`tools\restart-dsh.ps1`，延迟/优雅退出/强制重启 DSH NEXT 桌面版，重启后校验 Host ready 与 safeMode。见下文「重启 DSH 用法」。
-- **守护进程（可选，本机环境相关，不属于 dsh-talk 核心功能）**：本机用到的两个外部守护（卡顿守护脚本、NapCat 守护脚本）是重启后需要额外启动的伴生进程，和 dsh-talk 插件本身功能关系不大。插件只在配置了路径时于 DSH 启动时 spawn（带 `--parent`）、退出时 kill。其它用户若重启时也有别的进程需要额外启动/停止，可以修改重启脚本，或参照 `lib\index.js` 里拉起守护的代码自行修改。
-- **任务完成通知**（原 dsh-task-notify，已并入本插件）：外部脚本 `tools/notify-run.mjs` 启动脱离进程的长任务，结束后写通知；插件每 `pollMs`（默认 1500ms，范围 500–10000）扫一次 pending/：目标会话空闲用 `agent.followup` 开新回合，正在跑回合用 `agent.steer` 插话，不等整轮结束。任务失败/超时/中断同样通知。同时通过 `GET /task-notify/state?session=<sid>` 给界面提供运行中任务列表。
+| 模块 | 目录 | 文件 | 干什么 |
+|---|---|---|---|
+| 投递 | `src/deliver/` | `talk.mjs` | `session_talk` / `session_list` 两个工具（在一个文件里） |
+| 扩展 | `src/extend/` | `resume.mjs` | 启动自投递：延迟把 `resume.md` 纸条投给目标会话 |
+| | | `daemons.mjs` | 启动关联脚本：随 DSH 起停（含重启后）按 `startScripts` 列表拉起用户自己的伴生脚本（如 stall-watch、napcat-supervisor），路径和参数占位符全走配置 |
+| | | `restart-dsh.ps1` | DSH NEXT 重启脚本（带 JSON 配置层，可配 `postStart` 关联启动） |
+| | | `restart.mjs` | 重启工具 `restart_dsh` 的逻辑：写纸条、写投递目标、detached 启动脚本并返回延迟秒数 |
+| | | `task-notify.mjs` | 长任务通知核心：轮询 pending/、渲染通知文本、`/task-notify/state` 路由 |
+| | | `notify-run.mjs` / `notify-runner.mjs` | 长任务启动（工具 `run_long_task` 与 CLI 共用 `startLongTask`）与脱离进程 runner |
+| 工具 | `src/tools/` | `index.mjs` + `README.md` | 给 DSH 的全部工具总表（`TOOL_CATALOG`）与注册、工具说明 |
+| 配置层 | `src/config/` | `config.mjs` | 默认值集中处，各模块只从这里取配置 |
+| 公共 | `src/common/` | `agent.mjs` / `logtail.mjs` | 会话定位、fishes.json 解析、耗时格式、读日志尾 |
 
-## 文件
-
-- `lib\index.js` — 插件入口：session_talk / session_list 工具、守护启动、resume 自投递、启动任务通知与路由。
-- `lib\task-notify.js` — 任务完成通知核心：轮询 pending/、扫 running/ 补中断、渲染通知文本、`/task-notify/state` 处理器。
-- `lib\client.js` — 浏览器界面：输入框下方的运行中任务列表（槽位 `conversation.composer.dock`，每 2 秒刷新）。
-- `tools\notify-run.mjs` — 后台任务启动 CLI。
-- `tools\notify-runner.mjs` — 任务 runner（脱离进程执行命令并写 pending 通知）。
-- `tools\restart-dsh.ps1` — DSH NEXT 重启脚本（通用版，不带本机特有路径与魔改）。
-- `cordis.patch.yml` / `package.json` — bundle 声明与客户端声明。
-
-## 重启 DSH 用法
-
-重启脚本针对 DSH NEXT 桌面版主进程。默认优雅退出：`CloseMainWindow` 后等 `-WaitSeconds`（默认 20）秒还不退就报错停下、不杀进程（DSH 关窗口只隐藏到托盘时必然如此）；只有加 `-Force` 才强杀（可能有恢复面板 / 进安全模式的风险）。
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File <本目录>\tools\restart-dsh.ps1 -Exe "<DSH NEXT.exe 路径>" -DshLog "<dsh-home>\logs\desktop-next.log" -Delay 60
-# 需要强杀（先确认本回合已收尾，约 75 秒后断）：
-powershell -NoProfile -ExecutionPolicy Bypass -File <本目录>\tools\restart-dsh.ps1 -Exe "<DSH NEXT.exe 路径>" -DshLog "<dsh-home>\logs\desktop-next.log" -Force -Delay 75
-```
-
-- `-Exe` 不传时读环境变量 `DSH_NEXT_EXE`；`-DshLog` 不传时读 `%DSH_HOME%\logs\desktop-next.log`（`DSH_HOME` 未设或文件不存在时跳过启动校验）。
-- `-Delay` 秒后才动手（可挂后台定时启动，如 CIM 计划任务），脚本自己等 `Delay` 也可以。
-- 重开后校验新 run 的 `Host ready` 与 `safeMode`（非安全模式）；日志写到脚本同目录 `restart-dsh.log`，可用 `-LogFile` 指定。
-- 配合本插件的 resume 自投递使用：把 `resumeFile` / `target` / `resumeDelayMs`（默认 12000，本机改为 60000）配好，重启后插件延迟投递纸条并唤醒会话。
-- 若你重启时有其它伴生进程也要跟着起停，可改本脚本或参照 `lib\index.js` 里拉起守护的代码（`spawn(..., ['--parent', pid])`，退出时 kill）。
-
-## 任务完成通知用法
-
-```powershell
-node <本目录>\tools\notify-run.mjs --session <会话id或标题> --label "标签" --note "给下一轮的备注" [--timeout 秒] [--cwd 目录] [--shell] -- <命令> [参数...]
-```
-
-- 立刻返回任务 id 与日志路径；本回合可以结束，任务结束（成功/失败/超时/中断）后插件自动投递 `[任务完成] ...` 通知。
-- 任务数据目录默认 `<DSH_HOME>\task-notify`（`jobs/ logs/ running/ pending/`），可用环境变量 `DSH_TASK_NOTIFY_DIR` 或 config `dir` 覆盖。
-
-## 配置（cordis config / 环境变量）
-
-- `fishesFile`：角色绑定表路径（格式 `{ "fishes": { "core": { "session": "session-xxx", "name": "..." }, ... } }`）。默认 `<DSH_HOME>/fishes.json`，也可用环境变量 `DSH_FISHES_FILE`。
-- `target`：resume 纸条投递的目标会话（默认 `bili-whale`，建议填主会话 id）。`resumeFile` 默认空（不启用），可用 `DSH_TALK_RESUME_FILE`。`resumeDelayMs` 默认 12000；`resumeTries` 默认 3。
-- `stallNode` / `stallScript`：卡顿守护的 node 可执行文件与脚本路径（默认空，不启动）。也可用环境变量 `DSH_TALK_STALL_NODE` / `DSH_TALK_STALL_SCRIPT`。
-- `napcatSupervisor`：QQ 守护脚本路径（默认空，不启动）。也可用环境变量 `DSH_TALK_NAPCAT_SUPERVISOR`。
-- `dir` / `pollMs`：任务完成通知的数据目录与轮询间隔。
-- `denySelf`：默认 true，禁止往当前会话自己投递。
+入口：`lib/index.js`（薄层，只装配各模块）；浏览器半侧：`lib/client.js`（运行中任务列表界面）。
+各模块 README：`src/README.md` 有总地图；设计/数据流见 `docs/DESIGN.md`。
 
 ## 安装
 
 1. 把本目录放到 profile 的 `node_modules\dsh-talk`（或做成链接）。
-2. profile `package.json` 的 `dependencies` 里加 `"dsh-talk": "^0.2.0"`，`dsh.profile.bundles` 数组里加 `"dsh-talk"`。
-3. 重启 DSH。日志里应看到 `[dsh-talk] [task-notify] loaded` 和 `route ready /task-notify/state`。
+2. profile `package.json` 的 `dependencies` 里加 `"dsh-talk": "^0.4.0"`，`dsh.profile.bundles` 数组里加 `"dsh-talk"`。
+3. （可选）要改配置时，在 `cordis.patch.yml` 的 `dsh-talk` 段写要改的字段（见下「配置在哪」）。
+4. 重启 DSH。日志里应看到 `[dsh-talk] [task-notify] loaded`、`route ready /task-notify/state`，配了守护会看到 `stall-watch spawned` / `napcat-supervisor spawned`。
+
+## 配置在哪
+
+- 配置写在 DSH profile 的 `cordis.patch.yml` 的 `dsh-talk` 段（`id: dsh-talk` 的 `config`）。
+- 没有这个段也没关系：全部取默认值，插件照常运行。要改配置时自己加（可以照 `config/cordis.example.yml` 复制改——带逐项注释，只写想改的字段）。
+- **字段说明看 `src/config/README.md`**（唯一说明处）。
+- 示例都在 `config\` 下：`cordis.example.yml`（插件配置）、`start-scripts.example.yml`（startScripts）、`fishes.example.json`（fishesFile 指向的文件）、`restart-dsh.example.json`（重启脚本 JSON）；自定义重启脚本见 `src\extend\restart-dsh.example.ps1`。
+
+## 用法速查
+
+```powershell
+# 长任务通知：立刻返回任务 id 与日志路径，结束后插件自动投递通知
+node <本目录>\src\extend\notify-run.mjs --session <会话id或标题> --label "标签" --note "给下一轮的备注" [--timeout 秒] [--cwd 目录] [--shell] -- <命令> [参数...]
+
+# 重启 DSH（默认优雅退出；-Force 才强杀）
+powershell -NoProfile -ExecutionPolicy Bypass -File <本目录>\src\extend\restart-dsh.ps1 -Config <配置.json> -Delay 60
+```
+
+- 工具 `session_talk` / `session_list` / `run_long_task` / `restart_dsh` 的完整参数与行为见 `src/tools/README.md`。
+- `run_long_task`：视频渲染、配音、构建这类长耗时命令用它起后台任务，结束后自动通知；`restart_dsh`：调度延迟重启（按规则只有主会话调），重启纸条默认投回执行重启的会话、`deliverSid` 可指定别的会话，`params`（`a=1,b=2` 或 JSON）给重启后的 `startScripts` 填 `{键}` 占位符，用一次就清掉。
+- 任务通知文案：全部成功 `[任务完成] …`；有失败/超时/中断 `[任务结束] … 其中 M 个未成功`，未成功项带 命令 / 原因 / 日志尾 / 日志 / 备注（启动时）。
+- 运行中任务列表界面：输入框下方任务条，同源 fetch `GET /task-notify/state?session=<sid>`。
+
+## 测试
+
+```powershell
+node test/run.mjs
+```
+
+90 项：配置层默认/覆盖/夹取、startScripts 归一化（旧四键已删，给了也不认）、start-params（parseParams / renderArgs / 一次性参数文件）、restart 参数与一次性投递目标文件、detectDshExe（零配置重启默认 exe）、resolvePaper（默认重启纸条）、resolveRunnerNode（含 PATH 兜底）、startLongTask 校验、renderBatch 各状态、readLogTail、fmtDur、pickFish、findAgent。
 
 ## 许可
 

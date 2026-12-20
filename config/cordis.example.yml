@@ -1,0 +1,61 @@
+# dsh-talk 配置示例
+#
+# 用法：把下面 dsh-talk 段复制到 DSH profile 的 cordis.patch.yml 里，只留想改的字段。
+# 不写任何字段、甚至没有这个段也能用——没写的字段都取默认值，插件照常运行。
+# 分组写法等价：resume: { file: '...' } 等同 resumeFile: '...'。
+# 每个字段的完整说明在 src/config/README.md。
+
+- id: dsh-talk
+  config:
+    # 投递（session_talk / session_list）
+    # 角色名 → 会话 id 映射表；只有 to=角色名 时才读，直接传 session 不用。默认 <DSH_HOME>/fishes.json
+    fishesFile: 'E:\your\workspace\_classes\fishes.json'
+    # 禁止 session_talk 投给自己。默认 true
+    denySelf: true
+
+    # 重启（restart_dsh）
+    # DSH NEXT.exe 路径。默认空 = 当前 DSH 进程的 exe（一般不用配）
+    # restartExe: 'C:\Program Files\DSH NEXT\DSH NEXT.exe'
+    # 自定义重启脚本。默认空 = 插件自带 src/extend/restart-dsh.ps1
+    # 想换自己的脚本照 src/extend/restart-dsh.example.ps1 复制改名后填这里
+    # restartScript: 'C:\path\to\restart-dsh.custom.ps1'
+    # 传给重启脚本 -Config 的 JSON。默认空 = 不传（自带脚本字段见 config/restart-dsh.example.json）
+    # restartConfigFile: 'C:\path\to\restart-dsh.json'
+    # 默认延迟秒数，最小 10；工具参数 delaySec 优先。默认 75
+    restartDelaySec: 75
+    # 默认强杀（-Force）；工具参数 force 优先。默认 true
+    restartForce: true
+    # params 一次性落盘位置，默认 <DSH_HOME>/dsh-talk/restart-params.json
+    # restartParamsFile: ''
+    # deliverSid 一次性落盘位置，默认 <DSH_HOME>/dsh-talk/resume-target.json
+    # restartResumeTargetFile: ''
+
+    # 启动自投递（resume 纸条）
+    # 重启纸条路径；DSH 启动后投给目标会话，投成功就删。默认 <DSH_HOME>/dsh-talk/resume.md
+    # resumeFile: ''
+    # 纸条兜底投递目标（一般填主会话 id）；走 restart_dsh 时不用配（工具写 deliverSid）。默认空
+    # resumeTarget: ''
+    # 启动后等多久投纸条（毫秒）。默认 12000
+    # resumeDelayMs: 12000
+    # 找不到目标时重试次数（每次隔 6 秒）。默认 3
+    # resumeTries: 3
+
+    # 长任务通知（run_long_task / notify-run）
+    # 任务数据目录（jobs/logs/running/pending，自动建）。默认 <DSH_HOME>/task-notify
+    # taskNotifyDir: ''
+    # 完成通知轮询间隔（毫秒，500–10000）。默认 1500
+    # taskNotifyPollMs: 1500
+    # 跑长任务 runner 的 node.exe 路径，不是日志目录。默认空 = 自动探测
+    # nodePath: ''
+
+    # 随 DSH 启动的伴生脚本（不写 = 不启动任何伴生脚本）
+    # 写法示例见 config/start-scripts.example.yml
+    # 每项：name（日志名，可选）/ command（可执行文件，必填）/ args（字符串数组，可用 {键} 占位符）/
+    #       defaults（占位符默认值对象，可选）
+    # 占位符 {parent} = 当前 DSH host 进程 pid；其他 {键} 取 restart_dsh 的 params → defaults → 无
+    startScripts:
+      - name: example
+        command: 'C:\path\to\node.exe'
+        args: ['C:\path\to\example.mjs', '--parent', '{parent}']
+        defaults:
+          key: value
