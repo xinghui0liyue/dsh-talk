@@ -4,4 +4,4 @@
 # 目标会话会像收到一条真用户消息一样开一轮，人格、历史、工具都在。
 - insert:
     - id: dsh-talk
-      name: dsh-talk
+      name: '@local/dsh-talk'

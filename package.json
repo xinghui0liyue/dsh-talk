@@ -1,5 +1,5 @@
 {
-  "name": "dsh-talk",
+  "name": "@local/dsh-talk",
   "version": "0.4.0",
   "description": "模块化插件：投递（session_talk/session_list）、扩展（resume 自投递、守护进程、重启脚本、后台任务完成通知）、工具总表、配置层。",
   "license": "MIT",
