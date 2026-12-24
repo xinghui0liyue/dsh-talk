@@ -35,7 +35,7 @@ export const TOOL_CATALOG = [
     name: 'run_long_task',
     module: 'extend',
     file: 'src/extend/notify-run.mjs',
-    summary: '启动长耗时后台任务（视频渲染/配音/构建等）并自动把结果通知回来',
+    summary: '启动耗时不确定的后台任务（配音/渲染/构建/下载等）并自动把结果通知回来',
     params: 'command / label? / note? / cwd? / timeoutSec? / to? / session?',
   },
   {
@@ -68,9 +68,9 @@ export function createAgentTools(agent, ctx, config = {}) {
   const runLongTask = defineTool({
     name: 'run_long_task',
     description:
-      '启动长耗时后台任务并自动通知结果（dsh-talk）。适用场景：视频渲染、配音合成、构建打包、批量下载/转换等要跑几分钟到几十分钟的命令。' +
+      '启动耗时不确定的后台任务并自动通知结果（dsh-talk）。凡是耗时长、估不准的任务——可能要 1 分钟，也可能两三分钟乃至几十分钟——需要隔一段时间看一次结果的，都用它：视频渲染、配音合成、构建打包、批量下载/转换、装依赖等。' +
       '任务脱离当前进程运行，本回合立刻结束；结束后 dsh-talk 自动把结果作为一条消息投回当前会话（成功/失败/超时、退出码、耗时、失败原因和日志尾），不会像普通后台作业那样被忘掉，也不占住当前回合。' +
-      '短命令（几秒能跑完）直接跑即可，不要用这个。命令按系统 shell（Windows 为 cmd.exe）解释；PowerShell 专用语法请先写成脚本再跑（如 powershell -NoProfile -File xxx.ps1 或 node xxx.mjs）。',
+      '只有几秒就能跑完的短命令直接跑即可，不要用这个（会多一次通知往返）。命令按系统 shell（Windows 为 cmd.exe）解释；PowerShell 专用语法请先写成脚本再跑（如 powershell -NoProfile -File xxx.ps1 或 node xxx.mjs）。',
     parameters: {
       command: {
         type: 'string',
