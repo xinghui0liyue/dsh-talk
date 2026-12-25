@@ -10,12 +10,14 @@
 | 扩展 | `src/extend/` | `resume.mjs` | 启动自投递：延迟把 `resume.md` 纸条投给目标会话 |
 | | | `daemons.mjs` | 启动关联脚本：随 DSH 起停（含重启后）按 `startScripts` 列表拉起用户自己的伴生脚本（如 stall-watch、napcat-supervisor），路径和参数占位符全走配置 |
 | | | `restart-dsh.ps1` | DSH NEXT 重启脚本（带 JSON 配置层，可配 `postStart` 关联启动） |
-| | | `restart.mjs` | 重启工具 `restart_dsh` 的逻辑：写纸条、写投递目标、detached 启动脚本并返回延迟秒数 |
+| | | `restart-wmi.ps1` | 经 WMI Win32_Process.Create 拉起 restart-dsh.ps1，让重启脚本脱离 DSH 进程树（强杀 DSH 时不连坐） |
+| | | `restart-dsh.example.ps1` | 自定义重启脚本示例（配置 `restartScript` 用） |
+| | | `restart.mjs` | 重启工具 `restart_dsh` 的逻辑：写纸条、写投递目标、经 restart-wmi.ps1 调度重启并返回延迟秒数 |
 | | | `task-notify.mjs` | 长任务通知核心：轮询 pending/、渲染通知文本、`/task-notify/state` 路由 |
 | | | `notify-run.mjs` / `notify-runner.mjs` | 长任务启动（工具 `run_long_task` 与 CLI 共用 `startLongTask`）与脱离进程 runner |
 | 工具 | `src/tools/` | `index.mjs` + `README.md` | 给 DSH 的全部工具总表（`TOOL_CATALOG`）与注册、工具说明 |
 | 配置层 | `src/config/` | `config.mjs` | 默认值集中处，各模块只从这里取配置 |
-| 公共 | `src/common/` | `agent.mjs` / `logtail.mjs` | 会话定位、fishes.json 解析、耗时格式、读日志尾 |
+| 公共 | `src/common/` | `agent.mjs` / `logtail.mjs` / `start-params.mjs` | 会话定位、fishes.json 解析、耗时格式、读日志尾；start-params 处理 restart_dsh 的 params 占位符与一次性状态文件 |
 
 入口：`lib/index.js`（薄层，只装配各模块）；浏览器半侧：`lib/client.js`（运行中任务列表界面）。
 各模块 README：`src/README.md` 有总地图；设计/数据流见 `docs/DESIGN.md`。
